@@ -69,6 +69,12 @@ def init_db(): # Initialiser les classes avec les paramètres
                 FOREIGN KEY(etagere_id) REFERENCES etagere(id)
             )
         ''') # -- 'stock' ou 'archive' cette ligne veut dire que les 2 valeurs attendu sont stock ou archive 
+
+        # ==============================================================================
+        # [R11] Chaque évaluation est associée à un auteur (auteur_id), à un vin (vin_id)
+        #       et à une bouteille archivée (bouteille_id).
+        # ==============================================================================
+
         cursor.execute('''
             CREATE TABLE evaluation (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -167,7 +173,12 @@ def dashboard(): # onglet dashboard pour un visuel dynamique de la cave et son c
     user_id = session['user_id']
     conn = get_db()
     cursor = conn.cursor()
-    
+
+    # ==============================================================================
+    # [R1] Cloisonnement des données : récupération uniquement de la cave et du
+    #      stock privé appartenant à l'utilisateur connecté (session['user_id']).
+    # ==============================================================================
+
     cursor.execute("SELECT id FROM cave WHERE utilisateur_id = ?", (user_id,))
     cave = cursor.fetchone()
     cave_id = cave['id'] if cave else None
@@ -227,10 +238,17 @@ def add_etagere():
         
     conn = get_db()
     cursor = conn.cursor()
+
+    # ==============================================================================
+    # [R1] Cloisonnement des données : récupération uniquement de la cave et du
+    #      stock privé appartenant à l'utilisateur connecté (session['user_id']).
+    # ==============================================================================
     cursor.execute("SELECT id FROM cave WHERE utilisateur_id = ?", (session['user_id'],))
     cave_id = cursor.fetchone()['id']
     
-    # Vérification unicité du nom de l'étagère dans la cave
+    # ==============================================================================
+    # [R2] Les noms des étagères sont uniques au sein d'une même cave.
+    # ==============================================================================
     cursor.execute("SELECT id FROM etagere WHERE cave_id = ? AND nom = ?", (cave_id, nom))
     if cursor.fetchone():
         flash("Une étagère avec ce nom existe déjà dans votre cave.", "danger")
@@ -243,6 +261,11 @@ def add_etagere():
     flash("Étagère ajoutée avec succès.", "success")
     return redirect(url_for('dashboard'))
 
+
+    # ==============================================================================
+    # [R4] La capacité ne peut pas être réduite en dessous de l'occupation actuelle.
+    # ==============================================================================
+
 # formulaire de supression d'une étagère
 @app.route('/etagere/delete/<int:etagere_id>', methods=['POST'])
 def delete_etagere(etagere_id):
@@ -253,7 +276,10 @@ def delete_etagere(etagere_id):
     cursor = conn.cursor()
 
 
-    # Vérification si l'étagère contient des bouteilles en stock
+    # ==============================================================================
+    # [R5] Une étagère non vide (contenant des bouteilles en statut 'stock') ne peut
+    #      être supprimée avant le déplacement ou le retrait de ses bouteilles.
+    # ==============================================================================
     cursor.execute("SELECT COUNT(*) as nb FROM bouteille WHERE etagere_id = ? AND statut = 'stock'", (etagere_id,))
     if cursor.fetchone()['nb'] > 0:
         flash("Impossible de supprimer une étagère non vide.", "danger")
@@ -274,7 +300,10 @@ def catalog():
     cursor.execute("SELECT * FROM vin_ref")
     vins = cursor.fetchall()
 
-    
+    # ==============================================================================
+    # [R1] Récupération uniquement des étagères de l'utilisateur connecté.
+    # ==============================================================================
+
     # Récupérer les étagères de l'utilisateur pour le formulaire d'ajout
     cursor.execute("SELECT id FROM cave WHERE utilisateur_id = ?", (session['user_id'],))
     cave = cursor.fetchone()
@@ -312,7 +341,11 @@ def add_vin_and_bouteilles():
     cursor = conn.cursor()
 
 
-    
+    # ==============================================================================
+    # [R3] L'occupation ne peut jamais dépasser la capacité maximale.
+    #      On bloque l'ajout si (occupation actuelle + quantité ajoutée > capacité).
+    # ==============================================================================
+
     # Vérification de la capacité de l'étagère de destination
     cursor.execute("""
         SELECT capacite, (SELECT COUNT(*) FROM bouteille WHERE etagere_id = ? AND statut = 'stock') as occup 
@@ -341,7 +374,13 @@ def add_vin_and_bouteilles():
         """, (domaine, nom, type_vin, millesime, region, description))
         vin_id = cursor.lastrowid
 
-        
+
+    # ==============================================================================
+    # [R7 - Partie Atomicité] Ajout de plusieurs exemplaires : toutes les insertions
+    #      sont exécutées dans la même transaction SQLite et validées ensemble par
+    #      un unique conn.commit() final (tout réussit ou rien n'est enregistré).
+    # ==============================================================================
+
     # Ajout Horaire des bouteilles
     date_auj = datetime.date.today().isoformat()
     for _ in range(quantite):
@@ -365,6 +404,11 @@ def stock():
         
     conn = get_db()
     cursor = conn.cursor()
+
+    # ==============================================================================
+    # [R1] Consultation du stock privé : filtré strictement sur la cave de
+    #      l'utilisateur connecté.
+    # ==============================================================================
     cursor.execute("SELECT id FROM cave WHERE utilisateur_id = ?", (session['user_id'],))
     cave = cursor.fetchone()
     
@@ -374,12 +418,17 @@ def stock():
         cursor.execute("SELECT * FROM etagere WHERE cave_id = ?", (cave['id'],))
         etageres = cursor.fetchall()
         
+       # Regroupement par référence de vin et par étagère avec compteur (quantite)
         cursor.execute("""
-            SELECT b.id, v.domaine, v.nom, v.type, v.millesime, v.region, b.prix_achat, b.date_ajout, e.nom as etagere_nom, e.id as etagere_id
+            SELECT 
+                MIN(b.id) as id, v.id as vin_id, v.domaine, v.nom, v.type, v.millesime, v.region, AVG(b.prix_achat) as prix_achat, 
+                MAX(b.date_ajout) as date_ajout, e.nom as etagere_nom, e.id as etagere_id, COUNT(b.id) as quantite
             FROM bouteille b 
             JOIN vin_ref v ON b.vin_id = v.id 
             JOIN etagere e ON b.etagere_id = e.id 
             WHERE e.cave_id = ? AND b.statut = 'stock'
+            GROUP BY v.id, e.id
+            ORDER BY v.domaine, v.nom, v.millesime
         """, (cave['id'],))
         bouteilles = cursor.fetchall()
         
@@ -397,7 +446,12 @@ def deplacer_bouteille(bouteille_id):
     
     conn = get_db()
     cursor = conn.cursor()
-    
+
+    # ==============================================================================
+    # [R3 & R7] Tout déplacement respecte la capacité de l'étagère de destination
+    #           (occupation + 1 <= capacité) et s'exécute de façon atomique.
+    # ==============================================================================
+
     # Vérification capacité étagère cible
     cursor.execute("""
         SELECT capacite, (SELECT COUNT(*) FROM bouteille WHERE etagere_id = ? AND statut = 'stock') as occup 
@@ -423,6 +477,15 @@ def retirer_bouteille(bouteille_id):
         
     conn = get_db()
     cursor = conn.cursor()
+
+    # ==============================================================================
+    # [R6] Chaque bouteille étant une ligne distincte en BDD (id unique), la
+    #      suppression cible uniquement cet exemplaire (WHERE id = ?), laissant les
+    #      autres exemplaires intacts (ex: 5 - 1 = 4 bouteilles restantes).
+    # [R8] La condition "AND statut = 'stock'" empêche de retirer une bouteille déjà
+    #      archivée.
+    # ==============================================================================
+
     cursor.execute("DELETE FROM bouteille WHERE id = ? AND statut = 'stock'", (bouteille_id,))
     conn.commit()
     conn.close()
@@ -443,6 +506,13 @@ def archiver_bouteille(bouteille_id):
         
     conn = get_db()
     cursor = conn.cursor()
+
+    # ==============================================================================
+    # [R1] Vérifie que la bouteille appartient bien à la cave de l'utilisateur.
+    # [R8] La condition "AND b.statut = 'stock'" garantit qu'une bouteille déjà
+    #      archivée ne peut pas être archivée une seconde fois, et le ciblage par
+    #      b.id n'affecte aucun autre exemplaire du même vin.
+    # ==============================================================================
     
     # Vérifier que la bouteille est en stock et appartient à l'utilisateur
     cursor.execute("""
@@ -458,6 +528,13 @@ def archiver_bouteille(bouteille_id):
     else:
         vin_id = b['vin_id']
         cursor.execute("UPDATE bouteille SET statut = 'archive' WHERE id = ?", (bouteille_id,))
+
+        # ==============================================================================
+        # [R10] Chaque dégustation crée une nouvelle ligne dans la table evaluation
+        #       (même pour un vin déjà évalué par le même utilisateur).
+        # [R11] Association explicite à l'auteur, au vin et à la bouteille archivée.
+        # ==============================================================================
+
         cursor.execute("""
             INSERT INTO evaluation (note, commentaire, auteur_id, vin_id, bouteille_id) 
             VALUES (?, ?, ?, ?, ?)
@@ -475,6 +552,11 @@ def historique():
         
     conn = get_db()
     cursor = conn.cursor()
+
+    # ==============================================================================
+    # [R1] Consultation de l'historique personnel des bouteilles archivées et
+    #      évaluations personnelles filtrée sur l'utilisateur connecté.
+    # ==============================================================================
     cursor.execute("""
         SELECT b.id, v.domaine, v.nom, v.millesime, ev.note, ev.commentaire, ev.id as eval_id
         FROM bouteille b
@@ -489,15 +571,30 @@ def historique():
 
 @app.route('/communaute')
 def communaute():
+    # ==============================================================================
+    # [R1] Les évaluations communautaires restent consultables par tous les
+    #      utilisateurs authentifiés (vérification de 'user_id' in session, puis
+    #      requête globale sans filtre par utilisateur).
+    # ==============================================================================
     if 'user_id' not in session:
         return redirect(url_for('index'))
         
     conn = get_db()
     cursor = conn.cursor()
+
+    # ==============================================================================
+    # [R9]  Seules les notes effectivement enregistrées dans la table `evaluation`
+    #       entrent dans le calcul (AVG(ev.note) ignore les vins sans évaluation).
+    # [R10] AVG(ev.note) effectue une moyenne arithmétique simple : chaque ligne de
+    #       dégustation a strictement le même poids, y compris plusieurs avis d'un
+    #       même utilisateur sur un même vin.
+    # ==============================================================================
+
     cursor.execute("""
         SELECT v.*, 
         (SELECT AVG(ev.note) FROM evaluation ev WHERE ev.vin_id = v.id) as moyenne,
-        (SELECT COUNT(ev.id) FROM evaluation ev WHERE ev.vin_id = v.id) as nb_evas
+        (SELECT COUNT(ev.id) FROM evaluation ev WHERE ev.vin_id = v.id) as nb_evas,
+        (SELECT COUNT(b.id) FROM bouteille b WHERE b.vin_id = v.id AND b.statut = 'archive') as nb_archives
         FROM vin_ref v
     """)
     vins = cursor.fetchall()
@@ -513,6 +610,7 @@ def communaute():
         
     conn.close()
     return render_template('communaute.html', vins=vins, evaluations_dict=evaluations_dict)
+
 
 # Route pour permettre à n'importe quel utilisateur d'évaluer un vin du catalogue/communauté
 @app.route('/vin/evaluer/<int:vin_id>', methods=['POST'])
@@ -537,6 +635,18 @@ def evaluer_vin_communaute(vin_id):
         conn.close()
         return redirect(url_for('communaute'))
 
+
+    # Vérification qu'au moins une bouteille de ce vin a déjà été archivée
+    cursor.execute("SELECT COUNT(id) as nb FROM bouteille WHERE vin_id = ? AND statut = 'archive'", (vin_id,))
+    if cursor.fetchone()['nb'] == 0:
+        flash("Action refusée : ce vin n'a encore jamais été dégusté et archivé.", "danger")
+        conn.close()
+        return redirect(url_for('communaute'))
+
+    # ==============================================================================
+    # [R10] Permet d'ajouter plusieurs évaluations sur un même vin par le même user.
+    # ==============================================================================
+
     # Insertion de l'évaluation sans bouteille_id (avis direct)
     cursor.execute("""
         INSERT INTO evaluation (note, commentaire, auteur_id, vin_id, bouteille_id)
@@ -550,6 +660,10 @@ def evaluer_vin_communaute(vin_id):
     return redirect(url_for('communaute'))
 
 
+# ==============================================================================
+# [R1 & R12] Un utilisateur peut modifier uniquement ses propres évaluations.
+# ==============================================================================
+
 # Fonction pour supprimer son propre avis
 @app.route('/evaluation/supprimer/<int:eval_id>', methods=['POST'])
 def supprimer_evaluation(eval_id):
@@ -559,6 +673,7 @@ def supprimer_evaluation(eval_id):
     conn = get_db()
     cursor = conn.cursor()
 
+    # [R1 / R12] Restriction stricte à l'auteur (AND auteur_id = ?)
     # Seul l'auteur de l'évaluation a le droit de la supprimer
     cursor.execute("DELETE FROM evaluation WHERE id = ? AND auteur_id = ?", (eval_id, session['user_id']))
     
@@ -570,6 +685,11 @@ def supprimer_evaluation(eval_id):
     conn.commit()
     conn.close()
     return redirect(url_for('communaute'))
+
+
+
+
+
 
 if __name__ == '__main__':
     init_db()

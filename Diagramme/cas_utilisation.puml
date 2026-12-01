@@ -31,7 +31,7 @@ rectangle "Application MaCave (Flask)" {
 U --> UC_Reg
 U --> UC_Auth
 U --> UC_Logout
-
+U --> UC_ArchBout
 U --> UC_Dash
 U --> UC_AddEtag
 U --> UC_DelEtag

@@ -35,7 +35,8 @@
                 {% endfor %}
             </ul>
 
-            <!-- Formulaire d'ajout d'avis -->
+            <!-- Formulaire d'ajout d'avis conditionné à l'archivage -->
+            {% if vin.nb_archives > 0 %}
             <div class="card card-body bg-light">
                 <h6>Donner votre avis sur ce vin :</h6>
                 <form action="{{ url_for('evaluer_vin_communaute', vin_id=vin.id) }}" method="POST">
@@ -52,6 +53,11 @@
                     </div>
                 </form>
             </div>
+            {% else %}
+            <div class="alert alert-secondary mb-0">
+                <em>Avis verrouillé : aucune bouteille de ce vin n'a encore été dégustée et archivée.</em>
+            </div>
+            {% endif %}
         </div>
     </div>
     {% endfor %}

@@ -14,6 +14,7 @@
             <td>{{ b.millesime }}</td>
             <td>{{ b.prix_achat }} €</td>
             <td>{{ b.etagere_nom }}</td>
+            <td><strong>{{ b['quantite'] }}</strong> bouteille(s)</td>
             <td>
                 <!-- Déplacement -->
                 <form method="POST" action="/bouteille/deplacer/{{ b.id }}" style="display:inline-flex; gap:5px; margin-bottom:5px;">
