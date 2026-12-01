@@ -9,9 +9,9 @@ app = Flask(__name__)
 app.secret_key = 'macave_secret_key_session'
 DB_NAME = 'macave.db'
 
-#
-# Partie BDD du projet
-#
+# ==============================================================================
+# Partie Base de Données du projet
+# ==============================================================================
 
 def get_db(): # Récupération de la base de donnée
     conn = sqlite3.connect(DB_NAME)
@@ -92,9 +92,9 @@ def init_db(): # Initialiser les classes avec les paramètres
         conn.close()
 
 
-#
-# Partie WEB du projet
-#
+# ==============================================================================
+# Partie Web Du Projet : Fonctions Flask et Requêtes SQL + Méthodes GET et POST
+# ==============================================================================
 
 
 # Route par défaut au lancement de l'application
@@ -106,7 +106,6 @@ def index():
 
 
 # Méthode GET et POST pour constituer le formulaire d'enregistrement dans la BDD
-
 @app.route('/register', methods=['GET', 'POST'])
 def register():
     if request.method == 'POST':
@@ -118,12 +117,14 @@ def register():
             flash("Tous les champs sont obligatoires.", "danger") # Commande permettant d'afficher un message dans un champs + danger qui rajoute la couleur Rouge
             return redirect(url_for('register'))
             
-        hashed_pw = generate_password_hash(password) # Hashage du mot de passe porur plus de sécurité
+        hashed_pw = generate_password_hash(password) # Hashage du mot de passe pour sécuriser les données de l'utilisateur dans la BDD.
         conn = get_db()
         try: # Try fonctionne sur une base de capture d'exception possible commis par l'utilisateur
             cursor = conn.cursor()
             cursor.execute("INSERT INTO utilisateur (username, email, password_hash) VALUES (?, ?, ?)",
                            (username, email, hashed_pw))
+            # cursor.lastrowid interroge immédiatement le curseur SQLite pour récupérer l'identifiant numérique exact (id)
+            # qui vient tout juste d'être attribué à cette nouvelle ligne.
             user_id = cursor.lastrowid
             cursor.execute("INSERT INTO cave (utilisateur_id) VALUES (?)", (user_id,))
             conn.commit()
@@ -230,7 +231,7 @@ def add_etagere():
         return redirect(url_for('index'))
     
     nom = request.form['nom'].strip()
-    capacite = int(request.form['capacite'])
+    capacite = int(request.form['capacite']) # int --> en attente d'une valeur numérique pour la capacité de l'étagère
     
     if capacite <= 0 or not nom:
         flash("La capacité doit être strictement positive et le nom requis.", "danger")
