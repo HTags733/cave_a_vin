@@ -2,10 +2,12 @@ import sys
 import os
 import pytest
 
-# Ajoute le dossier parent (racine du projet) au chemin Python pour trouver app.py
+# Ajoute le dossier parent (racine du projet) au chemin Python pour trouver app.py et database.py
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import app as main_app
+import database
+from database import init_db, get_db
 
 
 @pytest.fixture
@@ -14,13 +16,12 @@ def client(tmp_path):
     Fixture Pytest : Prépare une base de données temporaire isolée avant chaque test.
     """
     db_file = tmp_path / "test_macave.db"
-    main_app.DB_NAME = str(db_file)
+    database.DB_NAME = str(db_file)
     main_app.app.config['TESTING'] = True
-    main_app.init_db()
+    init_db()
     
     with main_app.app.test_client() as client:
         yield client
-
 
 
 # SCÉNARIO 1 : Créer un compte -> Connexion possible et cave privée accessible
@@ -50,12 +51,11 @@ def test_creation_compte_et_connexion(client):
         assert 'user_id' in sess
         user_id = sess['user_id']
         
-    conn = main_app.get_db()
+    conn = get_db()
     cave = conn.execute("SELECT * FROM cave WHERE utilisateur_id = ?", (user_id,)).fetchone()
     conn.close()
     
     assert cave is not None
-
 
 
 # SCÉNARIO 2 : Créer une étagère de capacité 10 -> Occupation initiale de 0/10
@@ -71,7 +71,7 @@ def test_creation_etagere_capacite_10(client):
 
     assert reponse.status_code == 200
 
-    conn = main_app.get_db()
+    conn = get_db()
     etagere = conn.execute("SELECT * FROM etagere WHERE nom = 'Étagère Bordeaux'").fetchone()
     occupation = conn.execute(
         "SELECT COUNT(*) as nb FROM bouteille WHERE etagere_id = ? AND statut = 'stock'", 
@@ -82,7 +82,6 @@ def test_creation_etagere_capacite_10(client):
     assert etagere is not None
     assert etagere['capacite'] == 10
     assert occupation == 0
-
 
 
 # SCÉNARIO 3 : Ajouter 5 bouteilles identiques -> 5 exemplaires, 1 seule référence
@@ -106,14 +105,13 @@ def test_ajout_5_bouteilles_identiques(client):
 
     assert reponse.status_code == 200
 
-    conn = main_app.get_db()
+    conn = get_db()
     nb_refs = conn.execute("SELECT COUNT(*) as nb FROM vin_ref").fetchone()['nb']
     nb_bouteilles = conn.execute("SELECT COUNT(*) as nb FROM bouteille WHERE statut = 'stock'").fetchone()['nb']
     conn.close()
 
     assert nb_refs == 1
     assert nb_bouteilles == 5
-
 
 
 # SCÉNARIO 4 : Ajouter 6 bouteilles sur étagère à 5/10 -> Refus sans ajout partiel
@@ -143,12 +141,11 @@ def test_refus_depassement_capacite_sans_ajout_partiel(client):
     html_rep = reponse.get_data(as_text=True)
     assert "Capacité de l&#39;étagère insuffisante" in html_rep or "Capacité de l'étagère insuffisante" in html_rep
     
-    conn = main_app.get_db()
+    conn = get_db()
     nb_bouteilles = conn.execute("SELECT COUNT(*) as nb FROM bouteille WHERE statut = 'stock'").fetchone()['nb']
     conn.close()
 
     assert nb_bouteilles == 5
-
 
 
 # SCÉNARIO 5 : Supprimer une étagère non vide -> Refus et message explicite
@@ -174,7 +171,7 @@ def test_refus_suppression_etagere_non_vide(client):
     html_rep = reponse.get_data(as_text=True)
     assert "Impossible de supprimer une étagère non vide" in html_rep
     
-    conn = main_app.get_db()
+    conn = get_db()
     etagere = conn.execute("SELECT * FROM etagere WHERE id = 1").fetchone()
     conn.close()
 
